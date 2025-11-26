@@ -1,0 +1,124 @@
+import { useState, useEffect } from "react";
+import axios from "axios";
+
+const api = axios.create({
+  baseURL: "https://api.escuelajs.co/api/v1",
+});
+
+// ========== Interceptors ==========
+
+// Show loader
+let activeReq = 0;
+
+api.interceptors.request.use((config) => {
+  activeReq++;
+  document.body.classList.add("loading");
+
+  // Logging
+  console.log("Request →", config.url);
+
+  // Auto token attach
+  const token = localStorage.getItem("token");
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+
+  return config;
+});
+
+// Response handling
+api.interceptors.response.use(
+  (res) => {
+    console.log("Response Status:", res.status);
+
+    if (--activeReq === 0) document.body.classList.remove("loading");
+
+    return res.data; // transform response: return only data
+  },
+  (error) => {
+    if (--activeReq === 0) document.body.classList.remove("loading");
+
+    if (error.response?.status === 401) {
+      alert("Token expired! Please log in again");
+      localStorage.removeItem("token");
+      window.location.reload();
+    }
+    return Promise.reject(error);
+  }
+);
+
+export default function App() {
+  const [form, setForm] = useState({
+    email: "john@mail.com",
+    password: "changeme"
+  });
+  const [profile, setProfile] = useState(null);
+
+  const handleChange = (e) => {
+    setForm({ ...form, [e.target.name]: e.target.value });
+  };
+
+  // Login Call
+  const handleLogin = async () => {
+    try {
+      const res = await api.post("/auth/login", form);
+      localStorage.setItem("token", res.access_token);
+      alert("Login Successful ✔");
+    } catch (err) {
+      alert("Login Failed ❌");
+    }
+  };
+
+  // Profile Call
+  const fetchProfile = async () => {
+    try {
+      const data = await api.get("/auth/profile");
+      setProfile(data);
+    } catch (err) {
+      alert("Unauthorized or Error ❌");
+    }
+  };
+
+  useEffect(() => {
+    if (localStorage.getItem("token")) {
+      fetchProfile();
+    }
+  }, []);
+
+  return (
+    <div style={{ padding: "20px" }}>
+      <h2>Axios Interceptor Demo 🚀</h2>
+
+      {!localStorage.getItem("token") ? (
+        <>
+          <input
+            type="text"
+            placeholder="Email"
+            name="email"
+            value={form.email}
+            onChange={handleChange}
+          />
+          <input
+            type="password"
+            placeholder="Password"
+            name="password"
+            value={form.password}
+            onChange={handleChange}
+          />
+          <button onClick={handleLogin}>Login</button>
+        </>
+      ) : (
+        <>
+          <h3>Profile Data:</h3>
+          <pre>{JSON.stringify(profile, null, 2)}</pre>
+          <button
+            onClick={() => {
+              localStorage.removeItem("token");
+              window.location.reload();
+            }}
+          >
+            Logout
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
