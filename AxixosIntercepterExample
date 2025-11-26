@@ -122,3 +122,156 @@ export default function App() {
     </div>
   );
 }
+import { useState, useEffect } from "react";
+import axios from "axios";
+
+const api = axios.create({
+  baseURL: "https://api.escuelajs.co/api/v1",
+});
+
+let isRefreshing = false;
+let failedQueue = [];
+let activeReq = 0;
+
+// Toast Utility
+const toast = (msg, type = "error") => {
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2000);
+};
+
+// ========== Interceptors ==========
+api.interceptors.request.use((config) => {
+  activeReq++;
+  document.body.classList.add("loading");
+
+  const token = localStorage.getItem("token");
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+
+  console.log("API Request →", config.url);
+  return config;
+});
+
+api.interceptors.response.use(
+  (res) => {
+    if (--activeReq === 0) document.body.classList.remove("loading");
+    return res.data;
+  },
+  async (err) => {
+    if (--activeReq === 0) document.body.classList.remove("loading");
+
+    const original = err.config;
+    const status = err.response?.status;
+
+    // Token expired → refresh
+    if (status === 401 && !original._retry) {
+      original._retry = true;
+
+      if (!isRefreshing) {
+        isRefreshing = true;
+        try {
+          const { data } = await api.post("/auth/refresh-token");
+          localStorage.setItem("token", data.access_token);
+          failedQueue.forEach(cb => cb(data.access_token));
+          failedQueue = [];
+        } catch {
+          toast("Session expired! Please login again ❌");
+          localStorage.removeItem("token");
+          window.location.reload();
+        } finally {
+          isRefreshing = false;
+        }
+      }
+
+      return new Promise(resolve => {
+        failedQueue.push((token) => {
+          original.headers.Authorization = `Bearer ${token}`;
+          resolve(api(original));
+        });
+      });
+    }
+
+    if (status === 400) toast("Invalid Request ❌");
+    else if (status === 403) toast("Forbidden 🚫");
+    else if (status === 404) toast("Not Found 🔍");
+    else if (status === 500) toast("Server Error 💥");
+    else toast("Network Error ⚠️");
+
+    return Promise.reject(err);
+  }
+);
+
+// ========== Component ==========
+export default function App() {
+  const [form, setForm] = useState({
+    email: "john@mail.com",
+    password: "changeme"
+  });
+  const [profile, setProfile] = useState(null);
+  const [role, setRole] = useState("");
+
+  const handleInput = (e) =>
+    setForm({ ...form, [e.target.name]: e.target.value });
+
+  const login = async () => {
+    if (!form.email || !form.password)
+      return toast("Email & Password Required ⚠️");
+
+    try {
+      const res = await api.post("/auth/login", form);
+      localStorage.setItem("token", res.access_token);
+      toast("Login Success 🎉", "success");
+      fetchProfile();
+    } catch {
+      toast("Invalid credentials ❌");
+    }
+  };
+
+  const fetchProfile = async () => {
+    try {
+      const data = await api.get("/auth/profile");
+      setProfile(data);
+      setRole(data.role);
+    } catch {
+      toast("Failed to load profile ❌");
+    }
+  };
+
+  const logout = () => {
+    localStorage.removeItem("token");
+    window.location.reload();
+  };
+
+  useEffect(() => {
+    if (localStorage.getItem("token")) fetchProfile();
+  }, []);
+
+  return (
+    <div className="app">
+      <h2>🔥 Axios Interceptor Demo – One Page 🔥</h2>
+
+      {!profile ? (
+        <>
+          <input name="email" value={form.email}
+            placeholder="Email" onChange={handleInput} />
+          <input type="password" name="password"
+            value={form.password} placeholder="Password"
+            onChange={handleInput} />
+          <button onClick={login}>Login</button>
+        </>
+      ) : (
+        <>
+          <h3>Welcome: {profile.name}</h3>
+          <p>Role: {role}</p>
+
+          {role === "admin" && <div className="admin">Admin Panel 🛡</div>}
+
+          <button onClick={logout}>Logout</button>
+        </>
+      )}
+    </div>
+  );
+}
+
